@@ -93,7 +93,7 @@ def _ioc(direction: int, nr: int, size: int) -> int:
 
 
 class _v4l2_timeval(ctypes.Structure):
-    _fields_ = [("tv_sec", ctypes.c_uint64), ("tv_usec", ctypes.c_uint32)]
+    _fields_ = [("tv_sec", ctypes.c_uint64), ("tv_usec", ctypes.c_int64)]
 
 
 class _v4l2_timecode(ctypes.Structure):
@@ -196,10 +196,12 @@ class _v4l2_control(ctypes.Structure):
     _fields_ = [("id", ctypes.c_uint32), ("value", ctypes.c_int32)]
 
 
-_V4L2_BUF_TYPE_VIDEO_OUTPUT = 1
-_V4L2_BUF_TYPE_VIDEO_CAPTURE = 2
+# Buffer type values per <linux/videodev2.h> on the target kernel
+# (Allwinner sunxi64 headers: VIDEO_CAPTURE=1, VIDEO_OUTPUT=2).
+_V4L2_BUF_TYPE_VIDEO_OUTPUT = 2
+_V4L2_BUF_TYPE_VIDEO_CAPTURE = 1
 _V4L2_MEMORY_MMAP = 1
-_V4L2_BUF_FLAG_KEYFRAME = 0x0100
+_V4L2_BUF_FLAG_KEYFRAME = 0x8
 _V4L2_PIX_FMT_NV12 = 0x3231564E  # 'NV12'
 _V4L2_PIX_FMT_H264 = 0x34363248  # 'H264'
 
