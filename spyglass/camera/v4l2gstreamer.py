@@ -880,15 +880,13 @@ class V4L2(BaseCamera):
         # tee branch can complete out of order and the branch then never
         # receives data. The flush forces the new elements to preroll
         # through the complete chain before the tee resumes.
-        ret, _state, _pending = self._pipeline.set_state(Gst.State.PAUSED)
-        if ret == Gst.StateChangeReturn.FAILURE:
-            raise RuntimeError("pipeline failed to reach PAUSED after branch add")
+        if self._pipeline.set_state(Gst.State.PAUSED) == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("pipeline failed to set PAUSED after branch add")
         ret, _state, _pending = self._pipeline.get_state(Gst.SECOND * 5)
         if ret == Gst.StateChangeReturn.FAILURE:
             raise RuntimeError("pipeline did not settle in PAUSED after branch add")
-        ret, _state, _pending = self._pipeline.set_state(Gst.State.PLAYING)
-        if ret == Gst.StateChangeReturn.FAILURE:
-            raise RuntimeError("pipeline failed to reach PLAYING after branch add")
+        if self._pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("pipeline failed to set PLAYING after branch add")
         ret, _state, _pending = self._pipeline.get_state(Gst.SECOND * 5)
         if ret == Gst.StateChangeReturn.FAILURE:
             raise RuntimeError("pipeline did not settle in PLAYING after branch add")
