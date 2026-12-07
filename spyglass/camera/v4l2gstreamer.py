@@ -694,7 +694,7 @@ class V4L2(BaseCamera):
 
         mjpeg_sink = Gst.ElementFactory.make("appsink", "mjpeg")
         mjpeg_sink.set_property("sync", False)
-        mjpeg_sink.set_property("max-size-buffers", 2)
+        mjpeg_sink.set_property("max-buffers", 2)
         mjpeg_sink.set_property("drop", True)
         mjpeg_sink.set_property("emit-signals", True)
         mjpeg_sink.connect("new-sample", self._on_mjpeg_sample)
@@ -770,7 +770,7 @@ class V4L2(BaseCamera):
         )
         nv12_sink = Gst.ElementFactory.make("appsink", "nv12")
         nv12_sink.set_property("sync", False)
-        nv12_sink.set_property("max-size-buffers", 4)
+        nv12_sink.set_property("max-buffers", 4)
         nv12_sink.set_property("drop", True)
         nv12_sink.set_property("emit-signals", True)
         nv12_sink.connect("new-sample", self._on_nv12_sample)
