@@ -37,11 +37,24 @@ import threading
 import time
 from collections import deque
 from fractions import Fraction
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from spyglass import WEBRTC_ENABLED, logger
+from spyglass import logger
 from spyglass.camera.base import BaseCamera, ServerConfig
-from spyglass.server.http_server import StreamingHandler
+
+if TYPE_CHECKING:
+    from spyglass.server.http_server import StreamingHandler
+
+
+def _webrtc_enabled() -> bool:
+    """Current WebRTC enablement flag.
+
+    Read at call time (not import time): the CLI enables WebRTC for the
+    V4L2 backend after this module has been imported.
+    """
+    from spyglass import WEBRTC_ENABLED
+
+    return WEBRTC_ENABLED
 
 try:
     import gi
@@ -52,10 +65,10 @@ except Exception:  # pragma: no cover - depends on system GStreamer
 
     Gst = None
 
-if WEBRTC_ENABLED:
+try:
     from aiortc import MediaStreamTrack
     from av.packet import Packet
-else:  # pragma: no cover
+except ImportError:  # pragma: no cover - WebRTC disabled on this install
 
     class MediaStreamTrack:  # type: ignore[no-redef]
         def __init__(self) -> None:
@@ -664,7 +677,9 @@ class V4L2(BaseCamera):
             )
 
         track: H264Track | None = None
-        if enable_webrtc and WEBRTC_ENABLED:
+        if enable_webrtc and _webrtc_enabled():
+            from spyglass.server.http_server import StreamingHandler
+
             track = H264Track(loop=StreamingHandler.loop)
             if self.encoder is not None:
                 self.encoder.on_frame = track.outputframe
@@ -1025,14 +1040,16 @@ class V4L2(BaseCamera):
         if Gst is None:
             raise RuntimeError("GStreamer Python bindings are not available (python3-gi / gir1.2-gst-1.0)")
 
-        if WEBRTC_ENABLED:
+        if _webrtc_enabled():
             self._use_host_ice_candidates_only()
 
         self._build_pipeline()
 
+        from spyglass.server.http_server import StreamingHandler
+
         handler_cls = type("V4L2StreamingHandler", (StreamingHandler,), {"v4l2_backend": self})
         handler_cls.mjpeg_encoder = None
-        if WEBRTC_ENABLED and self.encoder is not None:
+        if _webrtc_enabled() and self.encoder is not None:
             handler_cls.h264_encoder = self
             handler_cls.on_webrtc_peer_connected = self._on_peer_connected
         else:
@@ -1088,8 +1105,8 @@ class V4L2(BaseCamera):
 def create_v4l2_camera(args: Any, width: int, height: int, encoder_device: str | None) -> V4L2:
     """Build the generic V4L2 backend from CLI args.
 
-    WebRTC enablement was already decided by the CLI (set_webrtc_enabled),
-    because this module reads WEBRTC_ENABLED at import time.
+    WebRTC enablement is read at call time via _webrtc_enabled(); the CLI
+    calls set_webrtc_enabled() before this function runs.
     """
     return V4L2(
         device=args.v4l2_device,
@@ -1104,5 +1121,5 @@ def create_v4l2_camera(args: Any, width: int, height: int, encoder_device: str |
         prepend_spspps=args.h264_prepend,
         min_qp=args.h264_min_qp,
         max_qp=args.h264_max_qp,
-        enable_webrtc=WEBRTC_ENABLED,
+        enable_webrtc=_webrtc_enabled(),
     )
