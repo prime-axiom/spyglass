@@ -874,17 +874,29 @@ class V4L2(BaseCamera):
         vconvert.get_static_pad("src").link(capsfilter.get_static_pad("sink"))
         capsfilter.get_static_pad("src").link(nv12_sink.get_static_pad("sink"))
         self._h264_elems = list(elems)
-        for el in elems:
-            el.set_state(Gst.State.PLAYING)
-        # Re-set the pipeline state so it re-prerolls with the new branch.
-        # Without this, the branch's appsink can stay in READY (pending
-        # PLAYING) and the tee stalls, freezing the MJPG branch too.
-        self._pipeline.set_state(Gst.State.PLAYING)
+        # Bring the new branch up with a full pipeline PAUSED -> PLAYING
+        # flush. Setting the individual elements to PLAYING while the
+        # pipeline is already PLAYING is a race: caps negotiation on the
+        # tee branch can complete out of order and the branch then never
+        # receives data. The flush forces the new elements to preroll
+        # through the complete chain before the tee resumes.
+        ret, _state, _pending = self._pipeline.set_state(Gst.State.PAUSED)
+        if ret == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("pipeline failed to reach PAUSED after branch add")
+        ret, _state, _pending = self._pipeline.get_state(Gst.SECOND * 5)
+        if ret == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("pipeline did not settle in PAUSED after branch add")
+        ret, _state, _pending = self._pipeline.set_state(Gst.State.PLAYING)
+        if ret == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("pipeline failed to reach PLAYING after branch add")
+        ret, _state, _pending = self._pipeline.get_state(Gst.SECOND * 5)
+        if ret == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("pipeline did not settle in PLAYING after branch add")
         logger.info("H.264 branch linked (jpegdec -> videoconvert -> NV12 appsink)")
 
         # Wait for the first NV12 frame to prefill the encoder OUTPUT buffers.
         try:
-            first_frame, first_pts = self.nv12_q.get(timeout=5.0)
+            first_frame, first_pts = self.nv12_q.get(timeout=10.0)
         except queue.Empty:
             raise RuntimeError("no NV12 frames from the H.264 branch")
         # The encoder worker consumes the same NV12 queue the GStreamer
