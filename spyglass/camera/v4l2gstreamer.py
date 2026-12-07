@@ -689,12 +689,12 @@ class V4L2(BaseCamera):
         assert tee is not None
 
         mqueue = Gst.ElementFactory.make("queue", "mjpegq")
-        mqueue.set_property("max-buffers", 4)
+        mqueue.set_property("max-size-buffers", 4)
         mqueue.set_property("leaky", 2)  # LEAKY_DOWNSTREAM
 
         mjpeg_sink = Gst.ElementFactory.make("appsink", "mjpeg")
         mjpeg_sink.set_property("sync", False)
-        mjpeg_sink.set_property("max-buffers", 2)
+        mjpeg_sink.set_property("max-size-buffers", 2)
         mjpeg_sink.set_property("drop", True)
         mjpeg_sink.set_property("emit-signals", True)
         mjpeg_sink.connect("new-sample", self._on_mjpeg_sample)
@@ -757,7 +757,7 @@ class V4L2(BaseCamera):
         assert self.encoder is not None and self._pipeline is not None and self._tee is not None
 
         hqueue = Gst.ElementFactory.make("queue", "h264q")
-        hqueue.set_property("max-buffers", 4)
+        hqueue.set_property("max-size-buffers", 4)
         hqueue.set_property("leaky", 2)
         jpegdec = Gst.ElementFactory.make("jpegdec", "jpegdec")
         vconvert = Gst.ElementFactory.make("videoconvert", "vconvert")
@@ -770,7 +770,7 @@ class V4L2(BaseCamera):
         )
         nv12_sink = Gst.ElementFactory.make("appsink", "nv12")
         nv12_sink.set_property("sync", False)
-        nv12_sink.set_property("max-buffers", 4)
+        nv12_sink.set_property("max-size-buffers", 4)
         nv12_sink.set_property("drop", True)
         nv12_sink.set_property("emit-signals", True)
         nv12_sink.connect("new-sample", self._on_nv12_sample)
