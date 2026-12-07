@@ -18,7 +18,12 @@ def start_streaming(handler: StreamingHandler) -> None:
         handler.send_header("Content-Type", "multipart/x-mixed-replace; boundary=FRAME")
         handler.end_headers()
         while True:
-            frame = handler.get_frame()
+            try:
+                frame = handler.get_frame()
+            except TimeoutError:
+                # Pipeline stalled (no new frames); stop this client.
+                logger.warning("Stream stalled, dropping client %s", handler.client_address)
+                break
             handler.wfile.write(b"--FRAME\r\n")
             if handler.exif_header is None:
                 send_jpeg_content_headers(handler, frame)

@@ -591,18 +591,29 @@ class MjpegFrameSource:
     def __init__(self) -> None:
         self._cv = threading.Condition()
         self._latest: bytes | None = None
+        self._seq = 0
         self.frames = 0
 
     def push(self, data: bytes) -> None:
         with self._cv:
             self._latest = data
+            self._seq += 1
             self.frames += 1
             self._cv.notify_all()
 
-    def get(self, timeout: float | None = None) -> bytes:
+    def get(self, timeout: float = 2.0) -> bytes:
+        """Wait until a frame newer than the last delivered one arrives.
+
+        Blocking keeps the MJPEG stream paced to the camera frame rate
+        (the picamera2 backends' get_frame blocks the same way). Raises
+        TimeoutError when no new frame arrives within `timeout` seconds.
+        """
         with self._cv:
-            if not self._cv.wait_for(lambda: self._latest is not None, timeout):
-                raise TimeoutError("no MJPG frame received")
+            last_seq = self._seq
+            if self._latest is not None and last_seq == 0:
+                return self._latest
+            if not self._cv.wait_for(lambda: self._seq > last_seq, timeout):
+                raise TimeoutError("no new MJPG frame")
             return self._latest  # type: ignore[return-value]
 
 
