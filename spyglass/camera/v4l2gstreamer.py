@@ -912,8 +912,12 @@ class V4L2(BaseCamera):
                 peer = pad.get_peer()
                 if peer is not None:
                     pad.unlink(peer)
+                # Destroy the requested pad; without this the tee keeps a
+                # pad named src_1 and the next get_request_pad("src_1")
+                # returns None (GStreamer-CRITICAL, undefined behaviour).
+                self._tee.release_request_pad(pad)
         except Exception:  # noqa: BLE001
-            logger.debug("failed to unlink tee src_1", exc_info=True)
+            logger.debug("failed to unlink/release tee src_1", exc_info=True)
         # Let the pipeline re-settle without the branch.
         try:
             self._pipeline.set_state(Gst.State.PLAYING)
