@@ -737,29 +737,35 @@ class V4L2(BaseCamera):
             return None
 
     def _on_mjpeg_sample(self, sink: Any) -> None:
-        sample = sink.emit("pull-sample")
-        buf = sample.get_buffer()
-        data = self._buffer_to_bytes(buf)
-        if data is not None:
-            self.mjpeg_source.push(data)
+        try:
+            sample = sink.emit("pull-sample")
+            buf = sample.get_buffer()
+            data = self._buffer_to_bytes(buf)
+            if data is not None:
+                self.mjpeg_source.push(data)
+        except Exception:  # noqa: BLE001
+            logger.error("mjpeg sample handler error", exc_info=True)
 
     def _on_nv12_sample(self, sink: Any) -> None:
-        sample = sink.emit("pull-sample")
-        buf = sample.get_buffer()
-        data = self._buffer_to_bytes(buf)
-        if data is None:
-            return
-        dts = buf.get_dts()
-        if dts is None or dts >= (1 << 63):
-            # Pipeline timebase is 1/10 ns; fall back to a 30 fps counter.
-            pts_us = self._nv12_counter * 1_000_000 // self.fps
-            self._nv12_counter += 1
-        else:
-            pts_us = dts // 10
         try:
-            self.nv12_q.put_nowait((data, pts_us))
-        except queue.Full:
-            pass  # encoder is slower than the camera; drop this frame
+            sample = sink.emit("pull-sample")
+            buf = sample.get_buffer()
+            data = self._buffer_to_bytes(buf)
+            if data is None:
+                return
+            dts = buf.get_dts()
+            if dts is None or dts >= (1 << 63):
+                # Pipeline timebase is 1/10 ns; fall back to a 30 fps counter.
+                pts_us = self._nv12_counter * 1_000_000 // self.fps
+                self._nv12_counter += 1
+            else:
+                pts_us = dts // 10
+            try:
+                self.nv12_q.put_nowait((data, pts_us))
+            except queue.Full:
+                pass  # encoder is slower than the camera; drop this frame
+        except Exception:  # noqa: BLE001
+            logger.error("nv12 sample handler error", exc_info=True)
 
     def start_h264_branch(self) -> None:
         """Link the H.264 branch (jpegdec -> NV12 appsink) and start the
