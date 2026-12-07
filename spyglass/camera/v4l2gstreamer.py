@@ -874,6 +874,10 @@ class V4L2(BaseCamera):
         self._h264_elems = list(elems)
         for el in elems:
             el.set_state(Gst.State.PLAYING)
+        # Re-set the pipeline state so it re-prerolls with the new branch.
+        # Without this, the branch's appsink can stay in READY (pending
+        # PLAYING) and the tee stalls, freezing the MJPG branch too.
+        self._pipeline.set_state(Gst.State.PLAYING)
         logger.info("H.264 branch linked (jpegdec -> videoconvert -> NV12 appsink)")
 
         # Wait for the first NV12 frame to prefill the encoder OUTPUT buffers.
@@ -885,6 +889,31 @@ class V4L2(BaseCamera):
         with self._branch_lock:
             self._branch_active = True
 
+    def _remove_branch_elems(self) -> None:
+        """Remove the H.264 branch elements from the pipeline."""
+        if self._pipeline is None:
+            return
+        for el in reversed(self._h264_elems):
+            try:
+                el.set_state(Gst.State.NULL)
+                self._pipeline.remove(el)
+            except Exception:  # noqa: BLE001
+                logger.debug("failed to remove h264 branch element", exc_info=True)
+        self._h264_elems = []
+        try:
+            pad = self._tee.get_pad_by_name("src_1")
+            if pad is not None:
+                peer = pad.get_peer()
+                if peer is not None:
+                    pad.unlink(peer)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to unlink tee src_1", exc_info=True)
+        # Let the pipeline re-settle without the branch.
+        try:
+            self._pipeline.set_state(Gst.State.PLAYING)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to re-set pipeline state", exc_info=True)
+
     def stop_h264_branch(self) -> None:
         with self._branch_lock:
             if not self._branch_active:
@@ -892,22 +921,7 @@ class V4L2(BaseCamera):
             self._branch_active = False
         if self.encoder is not None:
             self.encoder.stop()
-        if self._pipeline is not None:
-            for el in reversed(self._h264_elems):
-                try:
-                    el.set_state(Gst.State.NULL)
-                    self._pipeline.remove(el)
-                except Exception:  # noqa: BLE001
-                    logger.debug("failed to remove h264 branch element", exc_info=True)
-            self._h264_elems = []
-            try:
-                pad = self._tee.get_pad_by_name("src_1")
-                if pad is not None:
-                    peer = pad.get_peer()
-                    if peer is not None:
-                        pad.unlink(peer)
-            except Exception:  # noqa: BLE001
-                logger.debug("failed to unlink tee src_1", exc_info=True)
+        self._remove_branch_elems()
         logger.info("H.264 branch stopped")
 
     # -- on-demand WebRTC branch control (LazyEncoder-compatible) -----------
@@ -941,6 +955,11 @@ class V4L2(BaseCamera):
             self.start_h264_branch()
         except Exception:  # noqa: BLE001
             logger.exception("H.264 branch failed to start")
+            # Remove the half-linked branch so it cannot stall the tee.
+            try:
+                self._remove_branch_elems()
+            except Exception:  # noqa: BLE001
+                logger.debug("branch cleanup failed", exc_info=True)
         finally:
             with self._branch_lock:
                 if not self._branch_active:
