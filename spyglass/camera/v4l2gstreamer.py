@@ -724,17 +724,29 @@ class V4L2(BaseCamera):
         elif message.type == Gst.MessageType.EOS:
             logger.info("GStreamer pipeline reached EOS")
 
+    @staticmethod
+    def _buffer_to_bytes(buf: Any) -> bytes | None:
+        """Copy a Gst.Buffer's mapped data into a Python bytes object."""
+        try:
+            m = buf.map(Gst.MapFlags.READ)
+            data = bytes(m.data[: m.size])
+            buf.unmap(m)
+            return data
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to map buffer", exc_info=True)
+            return None
+
     def _on_mjpeg_sample(self, sink: Any) -> None:
         sample = sink.emit("pull-sample")
         buf = sample.get_buffer()
-        data = buf.get_data()
+        data = self._buffer_to_bytes(buf)
         if data is not None:
             self.mjpeg_source.push(data)
 
     def _on_nv12_sample(self, sink: Any) -> None:
         sample = sink.emit("pull-sample")
         buf = sample.get_buffer()
-        data = buf.get_data()
+        data = self._buffer_to_bytes(buf)
         if data is None:
             return
         dts = buf.get_dts()
