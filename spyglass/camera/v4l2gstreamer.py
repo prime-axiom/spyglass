@@ -715,14 +715,21 @@ class V4L2(BaseCamera):
         self._pipeline = pipeline
         self._tee = tee
         pipeline.set_state(Gst.State.PLAYING)
+        ret, state, pending = pipeline.get_state(Gst.SECOND)
+        if ret == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError(
+                f"GStreamer pipeline failed to reach PLAYING (state={state}, pending={pending}); "
+                "check the camera device is not busy"
+            )
         logger.info("GStreamer pipeline running (camera %s, %dx%d@%d MJPG)", self.device, self.width, self.height, self.fps)
 
-    def _on_bus_message(self, _bus: Any, message: Any) -> None:
+    def _on_bus_message(self, _bus: Any, message: Any) -> bool:
         if message.type == Gst.MessageType.ERROR:
             err, dbg = message.parse_error()
             logger.error("GStreamer error: %s (%s)", err, dbg)
         elif message.type == Gst.MessageType.EOS:
             logger.info("GStreamer pipeline reached EOS")
+        return True
 
     @staticmethod
     def _buffer_to_bytes(buf: Any) -> bytes | None:
@@ -736,7 +743,7 @@ class V4L2(BaseCamera):
             logger.debug("failed to map buffer", exc_info=True)
             return None
 
-    def _on_mjpeg_sample(self, sink: Any) -> None:
+    def _on_mjpeg_sample(self, sink: Any) -> bool:
         try:
             sample = sink.emit("pull-sample")
             buf = sample.get_buffer()
@@ -745,8 +752,9 @@ class V4L2(BaseCamera):
                 self.mjpeg_source.push(data)
         except Exception:  # noqa: BLE001
             logger.error("mjpeg sample handler error", exc_info=True)
+        return False
 
-    def _on_nv12_sample(self, sink: Any) -> None:
+    def _on_nv12_sample(self, sink: Any) -> bool:
         try:
             sample = sink.emit("pull-sample")
             buf = sample.get_buffer()
@@ -766,6 +774,7 @@ class V4L2(BaseCamera):
                 pass  # encoder is slower than the camera; drop this frame
         except Exception:  # noqa: BLE001
             logger.error("nv12 sample handler error", exc_info=True)
+        return False
 
     def start_h264_branch(self) -> None:
         """Link the H.264 branch (jpegdec -> NV12 appsink) and start the
