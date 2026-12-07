@@ -195,16 +195,16 @@ def find_encoder_device(preferred_name: str = "cedrus-enc") -> str | None:
     """Resolve the H.264 M2M encoder device by node name, never by number.
 
     Device numbers change across reboots (P2.2 T8); node names under
-    /sys/class/video4links/ are stable.
+    /sys/class/video4linux/ are stable.
     """
     best: str | None = None
     try:
-        nodes = os.listdir("/sys/class/video4links")
+        nodes = os.listdir("/sys/class/video4linux")
     except OSError:
         return None
     for node in nodes:
         try:
-            with open(f"/sys/class/video4links/{node}/name", encoding="ascii") as f:
+            with open(f"/sys/class/video4linux/{node}/name", encoding="ascii") as f:
                 name = f.read().strip()
         except OSError:
             continue
