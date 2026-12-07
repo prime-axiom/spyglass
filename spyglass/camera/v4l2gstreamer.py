@@ -409,7 +409,7 @@ class CedrusH264Encoder:
             if b.length == 0:
                 raise RuntimeError(f"encoder OUT buffer {i} has length 0 (bad struct layout?)")
             self._out_map.append(
-                mmap.mmap(fd, b.length, flags=mmap.MAP_SHARED, offset=b.m.value & 0xFFFFFFFF)
+                mmap.mmap(fd, b.length, flags=mmap.MAP_SHARED, offset=b.m & 0xFFFFFFFF)
             )
         # CAPTURE buffers
         rc = _v4l2_requestbuffers()
@@ -428,7 +428,7 @@ class CedrusH264Encoder:
             if b.length == 0:
                 raise RuntimeError(f"encoder CAP buffer {i} has length 0 (bad struct layout?)")
             self._cap_map.append(
-                mmap.mmap(fd, b.length, prot=mmap.PROT_READ, flags=mmap.MAP_SHARED, offset=b.m.value & 0xFFFFFFFF)
+                mmap.mmap(fd, b.length, prot=mmap.PROT_READ, flags=mmap.MAP_SHARED, offset=b.m & 0xFFFFFFFF)
             )
 
         # Prefill all OUTPUT buffers with the first real frame, queue all.
