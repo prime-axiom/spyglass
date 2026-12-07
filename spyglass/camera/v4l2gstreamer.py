@@ -903,6 +903,25 @@ class V4L2(BaseCamera):
 
     # -- WebRTC peer hooks (WHEP layer calls these) --------------------------
 
+    @staticmethod
+    def _use_host_ice_candidates_only() -> None:
+        """Clear aiortc's default (external STUN) ICE servers.
+
+        The streamer runs on the printer's LAN; the WHEP layer waits for
+        ICE gathering to complete before answering, and with the default
+        stun.l.google.com server that can stall indefinitely when STUN is
+        unreachable. With host candidates only, gathering completes
+        immediately (MediaMTX behaves the same way). Browsers then connect
+        directly to the server's host candidates.
+        """
+        try:
+            from aiortc import RTCIceGatherer
+
+            RTCIceGatherer.getDefaultIceServers = classmethod(lambda cls: [])
+            logger.info("WebRTC: using host candidates only (no external STUN)")
+        except Exception:  # noqa: BLE001
+            logger.debug("could not clear default ICE servers", exc_info=True)
+
     def _on_peer_connected(self, pc: Any) -> None:
         """Called by the WHEP layer after a new peer's track is set up."""
         sender = None
@@ -966,6 +985,9 @@ class V4L2(BaseCamera):
 
         if Gst is None:
             raise RuntimeError("GStreamer Python bindings are not available (python3-gi / gir1.2-gst-1.0)")
+
+        if WEBRTC_ENABLED:
+            self._use_host_ice_candidates_only()
 
         self._build_pipeline()
 
