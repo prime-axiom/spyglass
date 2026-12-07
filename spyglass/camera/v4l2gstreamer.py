@@ -887,6 +887,10 @@ class V4L2(BaseCamera):
             first_frame, first_pts = self.nv12_q.get(timeout=5.0)
         except queue.Empty:
             raise RuntimeError("no NV12 frames from the H.264 branch")
+        # The encoder worker consumes the same NV12 queue the GStreamer
+        # appsink fills; the first frame above was used to prefill the
+        # encoder OUTPUT buffers.
+        self.encoder.frame_q = self.nv12_q
         self.encoder.start(first_frame, first_pts)
         with self._branch_lock:
             self._branch_active = True
