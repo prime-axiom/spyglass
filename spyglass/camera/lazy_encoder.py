@@ -21,13 +21,23 @@ LazyEncoder supports a ``linger_seconds`` parameter:
   paying the cold-start cost on every reconnect.
 """
 
+from __future__ import annotations
+
 import threading
 from collections.abc import Callable
 from typing import Any
 
-from picamera2 import Picamera2
-from picamera2.encoders import Encoder, Quality
-from picamera2.outputs import Output
+try:
+    from picamera2 import Picamera2
+    from picamera2.encoders import Encoder, Quality
+    from picamera2.outputs import Output
+except ImportError:
+    # Keep this module importable on boards without libcamera/picamera2;
+    # the lazy start/stop wrappers are only used by those backends.
+    Picamera2 = None  # type: ignore[assignment, misc]
+    Encoder = None  # type: ignore[assignment, misc]
+    Quality = None  # type: ignore[assignment, misc]
+    Output = object  # type: ignore[assignment, misc]
 
 
 class CameraSession:

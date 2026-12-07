@@ -1,9 +1,17 @@
+from __future__ import annotations
+
 import ast
 import pathlib
 from typing import Any
 
-import libcamera
-from picamera2 import Picamera2
+try:
+    import libcamera
+    from picamera2 import Picamera2
+except ImportError:
+    # Backends without a libcamera stack still import this module (the
+    # control-processing helpers are only used by the libcamera backends).
+    libcamera = None  # type: ignore[assignment]
+    Picamera2 = None  # type: ignore[assignment, misc]
 
 
 def parse_dictionary_to_html_page(

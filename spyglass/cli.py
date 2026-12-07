@@ -4,15 +4,21 @@ Parse command line arguments in, invoke server.
 """
 
 import argparse
+import importlib.util
 import re
 import sys
 
-import libcamera
-from picamera2.encoders import Quality
+try:
+    import libcamera
+    from picamera2.encoders import Quality
+except ImportError:
+    # Generic V4L2 backends run on boards without libcamera/picamera2.
+    libcamera = None  # type: ignore[assignment]
+    Quality = None  # type: ignore[assignment, misc]
 
 from spyglass import WEBRTC_ENABLED, camera_options, logger, set_webrtc_enabled
 from spyglass.__version__ import __version__
-from spyglass.camera.camera import ServerConfig
+from spyglass.camera.base import ServerConfig
 from spyglass.exif import option_to_exif_orientation
 
 
@@ -31,6 +37,9 @@ def main(args: list[str] | None = None) -> None:
     parsed_args = get_args(args)
 
     if parsed_args.list_controls:
+        if libcamera is None:
+            logger.error("--list-controls requires libcamera, which is not available on this system.")
+            return
         controls_str = camera_options.get_libcamera_controls_string(
             parsed_args.camera_num
         )
@@ -43,7 +52,61 @@ def main(args: list[str] | None = None) -> None:
     use_sw_encoding = parsed_args.use_sw_encoding
     width, height = split_resolution(parsed_args.resolution)
 
-    if not use_sw_encoding and int(width) > 1920 and int(height) > 1080:
+    # Generic V4L2 backend (boards without libcamera, e.g. Allwinner H616/H618
+    # with Armbian mainline kernels): UVC MJPG camera + raw V4L2 M2M H.264
+    # encoder. See spyglass.camera.v4l2gstreamer for details.
+    if parsed_args.v4l2_device:
+        from spyglass.camera.v4l2gstreamer import create_v4l2_camera, find_encoder_device
+
+        encoder_device = parsed_args.encoder_device or find_encoder_device()
+        if encoder_device is None and not parsed_args.no_h264:
+            logger.warning(
+                "No H.264 M2M encoder device found (expected a node named "
+                "'cedrus-enc'); WebRTC will be disabled."
+            )
+        aiortc_ok = importlib.util.find_spec("aiortc") is not None
+        if parsed_args.force_webrtc is True:
+            webrtc_on = True
+        elif parsed_args.force_webrtc is False or parsed_args.no_h264:
+            webrtc_on = False
+        else:
+            webrtc_on = aiortc_ok and encoder_device is not None
+        if not aiortc_ok and webrtc_on:
+            logger.warning("aiortc is not installed; WebRTC disabled.")
+            webrtc_on = False
+        # Must run before importing the backend module (it reads the flag).
+        set_webrtc_enabled(webrtc_on)
+        cam = create_v4l2_camera(parsed_args, width, height, encoder_device)
+        server_config = ServerConfig(
+            parsed_args.bindaddress,
+            parsed_args.port,
+            parsed_args.stream_url,
+            parsed_args.snapshot_url,
+            parsed_args.webrtc_url,
+            0,  # orientation EXIF is not applicable to the V4L2 backend
+        )
+        cam.configure(width, height, parsed_args.fps)
+        try:
+            cam.start_and_run_server(
+                server_config,
+                parsed_args.use_sw_encoding,
+                parsed_args.mjpeg_linger_seconds,
+                parsed_args.webrtc_linger_seconds,
+                parsed_args.mjpg_quality,
+                parsed_args.h264_quality,
+            )
+        finally:
+            cam.stop()
+        return
+
+    if libcamera is None:
+        logger.error(
+            "No libcamera/picamera2 available on this system; "
+            "use --v4l2-device for the generic V4L2 backend."
+        )
+        return
+
+    if not parsed_args.use_sw_encoding and int(width) > 1920 and int(height) > 1080:
         logger.warning(
             "Potential crash detected. Please reduce resolution to 1920x1080 or "
             "lower to stay within hardware constraints."
@@ -142,7 +205,7 @@ def orientation_type(arg_value: str) -> int:
         )
 
 
-def parse_autofocus(arg_value: str) -> libcamera.controls.AfModeEnum:
+def parse_autofocus(arg_value: str) -> "libcamera.controls.AfModeEnum":
     if arg_value == "manual":
         return libcamera.controls.AfModeEnum.Manual
     elif arg_value == "continuous":
@@ -153,7 +216,7 @@ def parse_autofocus(arg_value: str) -> libcamera.controls.AfModeEnum:
         )
 
 
-def parse_autofocus_speed(arg_value: str) -> libcamera.controls.AfSpeedEnum:
+def parse_autofocus_speed(arg_value: str) -> "libcamera.controls.AfSpeedEnum":
     if arg_value == "normal":
         return libcamera.controls.AfSpeedEnum.Normal
     elif arg_value == "fast":
@@ -170,6 +233,10 @@ def split_resolution(res: str) -> tuple[int, int]:
 
 
 def parse_quality(quality):
+    if Quality is None:
+        raise argparse.ArgumentTypeError(
+            "picamera2 is not available; MJPG/H.264 quality presets cannot be used"
+        )
     try:
         return Quality[quality.upper()]
     except KeyError:
@@ -189,6 +256,7 @@ def get_args(args: list[str]) -> argparse.Namespace:
 
 def get_parser() -> argparse.ArgumentParser:
     """Return ArgumentParser for hello cli."""
+    quality_choices = list(Quality) if Quality is not None else []
     parser = argparse.ArgumentParser(
         allow_abbrev=True,
         prog="spyglass",
@@ -407,16 +475,22 @@ def get_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mjpg-quality",
         type=parse_quality,
-        choices=list(Quality),
+        choices=quality_choices,
         default=None,
         help="Sets the quality for the MJPG stream. Higher quality means less artifacts but higher CPU usage and network bandwidth.",
     )
     parser.add_argument(
         "--h264-quality",
         type=parse_quality,
-        choices=list(Quality),
+        choices=quality_choices,
         default=None,
         help="Sets the quality for the WebRTC stream. Higher quality means less artifacts but higher CPU usage and network bandwidth.",
+    )
+    parser.add_argument(
+        "--no-h264",
+        action="store_true",
+        help="V4L2 backend only: disable the WebRTC (H.264) branch, "
+        "MJPEG stream and snapshot only.",
     )
     camera_group = parser.add_mutually_exclusive_group()
     camera_group.add_argument(
@@ -434,6 +508,36 @@ def get_parser() -> argparse.ArgumentParser:
         type=str,
         help="Camera device path to be used (Works with --list-controls)",
     )
+    v4l2_group = parser.add_argument_group("V4L2 backend (boards without libcamera)")
+    v4l2_group.add_argument(
+        "--v4l2-device",
+        "--v4l2_device",
+        type=str,
+        default=None,
+        help="Use the generic V4L2 backend with this camera device "
+        "(by-id or by-path symlink recommended, e.g. /dev/v4l/by-id/usb-...).",
+    )
+    v4l2_group.add_argument(
+        "--encoder-device",
+        "--encoder_device",
+        type=str,
+        default=None,
+        help="V4L2 M2M H.264 encoder device (default: auto-detect the node "
+        "named 'cedrus-enc' under /sys/class/video4links).",
+    )
+    v4l2_group.add_argument("--h264-qp-i", type=int, default=26, help="V4L2 backend: I-frame QP.")
+    v4l2_group.add_argument("--h264-qp-p", type=int, default=28, help="V4L2 backend: P-frame QP.")
+    v4l2_group.add_argument("--h264-gop", type=int, default=30, help="V4L2 backend: GOP size in frames.")
+    v4l2_group.add_argument(
+        "--h264-prepend",
+        type=int,
+        default=1,
+        choices=[0, 1],
+        help="V4L2 backend: prepend SPS/PPS to every IDR (needed so late "
+        "WebRTC clients can resync; recommended 1).",
+    )
+    v4l2_group.add_argument("--h264-min-qp", type=int, default=10, help="V4L2 backend: minimum QP.")
+    v4l2_group.add_argument("--h264-max-qp", type=int, default=40, help="V4L2 backend: maximum QP.")
     return parser
 
 

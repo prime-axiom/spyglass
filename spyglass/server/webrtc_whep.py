@@ -7,7 +7,12 @@ from fractions import Fraction
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from picamera2.outputs import Output
+try:
+    from picamera2.outputs import Output
+except ImportError:
+    # Generic (non-libcamera) backends do not need the picamera2 Output
+    # mixin on the WHEP track; keep the module importable without it.
+    Output = object  # type: ignore[assignment, misc]
 
 from spyglass import WEBRTC_ENABLED
 from spyglass.camera.lazy_encoder import LazyEncoder
@@ -122,6 +127,12 @@ async def do_POST_async(handler: StreamingHandler) -> None:
         pcs[str(secret)] = pc
 
         _setup_stream_track(handler, pc)
+
+        # Let the camera backend register per-peer handlers (for example
+        # PLI handling / keyframe gating, used by the generic V4L2 backend).
+        peer_hook = getattr(handler, "on_webrtc_peer_connected", None)
+        if callable(peer_hook):
+            peer_hook(pc)
 
         await _set_descriptions(handler, pc)
 

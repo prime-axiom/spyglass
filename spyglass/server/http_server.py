@@ -7,9 +7,9 @@ from http import HTTPStatus, server
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from spyglass.camera.lazy_encoder import LazyEncoder
+    from picamera2 import Picamera2
 
-from picamera2 import Picamera2
+    from spyglass.camera.lazy_encoder import LazyEncoder
 
 from spyglass import WEBRTC_ENABLED
 from spyglass.server import controls, jpeg, webrtc_whep
@@ -31,6 +31,10 @@ class StreamingHandler(server.BaseHTTPRequestHandler):
     webrtc_url: str
     media_track: webrtc_whep.PicameraStreamTrack
     exif_header: bytes | None
+    # Optional backend hook, called by the WHEP layer with the new
+    # RTCPeerConnection after its stream track is set up (used by the
+    # generic V4L2 backend for PLI handling and keyframe gating).
+    on_webrtc_peer_connected: Callable[[Any], None] | None = None
 
     def get_frame(self, /) -> bytes: ...
 
@@ -38,7 +42,19 @@ class StreamingHandler(server.BaseHTTPRequestHandler):
         super().__init__(*args, **kwargs)
 
     def do_GET(self) -> None:
-        if self.check_url(self.stream_url) or self.check_url("/stream"):
+        if self.path.split("?")[0] == "/debug/stats":
+            self._debug_json()
+        elif self.path.split("?")[0] == "/debug/qp":
+            self._debug_qp()
+        elif self.path.split("?")[0] == "/debug/keyframe":
+            backend = getattr(self, "v4l2_backend", None)
+            if backend is not None:
+                backend.debug_force_keyframe()
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.end_headers()
+            else:
+                self.send_error(HTTPStatus.NOT_FOUND)
+        elif self.check_url(self.stream_url) or self.check_url("/stream"):
             jpeg.start_streaming(self)
         elif self.check_url(self.snapshot_url) or self.check_url("/snapshot"):
             jpeg.send_snapshot(self)
@@ -48,6 +64,36 @@ class StreamingHandler(server.BaseHTTPRequestHandler):
             pass
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
+
+    def _debug_json(self) -> None:
+        backend = getattr(self, "v4l2_backend", None)
+        if backend is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/json")
+        body = backend.debug_stats_json()
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body.encode("utf-8"))
+
+    def _debug_qp(self) -> None:
+        import urllib.parse
+
+        backend = getattr(self, "v4l2_backend", None)
+        if backend is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        try:
+            qp_i = int(query.get("i", ["26"])[0])
+            qp_p = int(query.get("p", ["28"])[0])
+        except ValueError:
+            self.send_error(HTTPStatus.BAD_REQUEST, "i and p must be integers")
+            return
+        backend.debug_set_qp(qp_i, qp_p)
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.end_headers()
 
     def do_OPTIONS(self) -> None:
         if self.check_webrtc():

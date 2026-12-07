@@ -3,7 +3,12 @@
 import importlib.util
 import logging
 
-from picamera2.encoders import _hw_encoder_available
+try:
+    from picamera2.encoders import _hw_encoder_available
+except ImportError:
+    # Boards without a libcamera/picamera2 stack (for example the generic
+    # V4L2 backend) still need to import spyglass.
+    _hw_encoder_available = False
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
