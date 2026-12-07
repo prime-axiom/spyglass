@@ -709,7 +709,7 @@ class V4L2(BaseCamera):
             pipeline.add(el)
         v4l2src.get_static_pad("src").link(capsfilter.get_static_pad("sink"))
         capsfilter.get_static_pad("src").link(tee.get_static_pad("sink"))
-        tee.get_static_pad("src_0").link(mqueue.get_static_pad("sink"))
+        tee.get_request_pad("src_0").link(mqueue.get_static_pad("sink"))
         mqueue.get_static_pad("src").link(mjpeg_sink.get_static_pad("sink"))
 
         self._pipeline = pipeline
@@ -779,7 +779,7 @@ class V4L2(BaseCamera):
         for el in elems:
             assert el is not None, "missing GStreamer element (plugins-base/good/bad?)"
             self._pipeline.add(el)
-        self._tee.get_static_pad("src_1").link(hqueue.get_static_pad("sink"))
+        self._tee.get_request_pad("src_1").link(hqueue.get_static_pad("sink"))
         hqueue.get_static_pad("src").link(jpegdec.get_static_pad("sink"))
         jpegdec.get_static_pad("src").link(vconvert.get_static_pad("sink"))
         vconvert.get_static_pad("src").link(capsfilter.get_static_pad("sink"))
@@ -814,10 +814,11 @@ class V4L2(BaseCamera):
                     logger.debug("failed to remove h264 branch element", exc_info=True)
             self._h264_elems = []
             try:
-                pad = self._tee.get_static_pad("src_1")
-                peer = pad.get_peer()
-                if peer is not None:
-                    pad.unlink(peer)
+                pad = self._tee.get_pad_by_name("src_1")
+                if pad is not None:
+                    peer = pad.get_peer()
+                    if peer is not None:
+                        pad.unlink(peer)
             except Exception:  # noqa: BLE001
                 logger.debug("failed to unlink tee src_1", exc_info=True)
         logger.info("H.264 branch stopped")
