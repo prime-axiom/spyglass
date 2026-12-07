@@ -315,13 +315,31 @@ class CedrusH264Encoder:
 
     # -- control helpers ---------------------------------------------------
 
-    def _s_ctrl(self, cid: int, value: int) -> None:
+    def _s_ctrl(self, cid: int, value: int) -> int:
         if self._fd is None:
-            return
+            return -1
         c = _v4l2_control()
         c.id = cid
         c.value = value
-        fcntl.ioctl(self._fd, VIDIOC_S_CTRL, c)
+        try:
+            fcntl.ioctl(self._fd, VIDIOC_S_CTRL, c)
+            return 0
+        except OSError as e:
+            logger.warning("S_CTRL 0x%08x=%d failed: %s", cid, value, e)
+            return -1
+
+    def _g_ctrl(self, cid: int) -> int:
+        if self._fd is None:
+            return -1
+        c = _v4l2_control()
+        c.id = cid
+        c.value = 0
+        try:
+            fcntl.ioctl(self._fd, VIDIOC_G_CTRL, c)
+            return c.value
+        except OSError as e:
+            logger.warning("G_CTRL 0x%08x failed: %s", cid, e)
+            return -1
 
     def set_qp(self, qp_i: int, qp_p: int) -> None:
         """Runtime QP change.
@@ -340,6 +358,12 @@ class CedrusH264Encoder:
             self._s_ctrl(_CID_H264_I_FRAME_QP, qp_i + 1)
             self._s_ctrl(_CID_H264_P_FRAME_QP, qp_p)
             self._s_ctrl(_CID_H264_P_FRAME_QP, qp_p + 1)
+            read_i = self._g_ctrl(_CID_H264_I_FRAME_QP)
+            read_p = self._g_ctrl(_CID_H264_P_FRAME_QP)
+            logger.info(
+                "set_qp(%d, %d) committed: i=%d p=%d (double-set)",
+                qp_i, qp_p, read_i, read_p,
+            )
             self._qp = (qp_i, qp_p)
 
     def force_keyframe(self) -> None:
