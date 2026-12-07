@@ -905,6 +905,13 @@ class V4L2(BaseCamera):
         with self._branch_lock:
             self._branch_active = True
 
+    def _tee_pad_by_name(self, name: str) -> Any:
+        """Find a tee pad by name (get_pad_by_name is unavailable in Gst 1.26)."""
+        for pad in self._tee.pads:
+            if pad.get_name() == name:
+                return pad
+        return None
+
     def _remove_branch_elems(self) -> None:
         """Remove the H.264 branch elements from the pipeline."""
         if self._pipeline is None:
@@ -917,11 +924,12 @@ class V4L2(BaseCamera):
                 logger.debug("failed to remove h264 branch element", exc_info=True)
         self._h264_elems = []
         try:
-            pad = self._tee.get_pad_by_name("src_1")
+            pad = self._tee_pad_by_name("src_1")
             if pad is not None:
-                peer = pad.get_peer()
-                if peer is not None:
-                    pad.unlink(peer)
+                if pad.is_linked():
+                    peer = pad.get_peer()
+                    if peer is not None:
+                        pad.unlink(peer)
                 # Destroy the requested pad; without this the tee keeps a
                 # pad named src_1 and the next get_request_pad("src_1")
                 # returns None (GStreamer-CRITICAL, undefined behaviour).
