@@ -144,7 +144,41 @@ class _v4l2_pix_format(ctypes.Structure):
 
 
 class _v4l2_format(ctypes.Structure):
-    _fields_ = [("type", ctypes.c_uint32), ("_pad", ctypes.c_uint32), ("pix", _v4l2_pix_format)]
+    # C layout (6.18, aarch64, verified with gcc offsetof):
+    #   __u32 type;                    @0
+    #   <4 bytes alignment pad>        @4
+    #   union fmt { v4l2_pix_format; .. raw_data[200]; }  @8, size 200
+    #   sizeof(struct v4l2_format) == 208
+    # The ioctl request encodes the struct size; a wrong size makes the
+    # kernel answer ENOTTY.
+    _fields_ = [
+        ("type", ctypes.c_uint32),
+        ("_pad", ctypes.c_uint32),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("pixelformat", ctypes.c_uint32),
+        ("field", ctypes.c_uint32),
+        ("bytesperline", ctypes.c_uint32),
+        ("sizeimage", ctypes.c_uint32),
+        ("colorspace", ctypes.c_uint32),
+        ("priv", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("ycbcr_enc", ctypes.c_uint32),
+        ("quantization", ctypes.c_uint32),
+        ("xfer_func", ctypes.c_uint32),
+        ("_tail", ctypes.c_uint8 * 152),
+    ]
+
+    @property
+    def pix(self) -> _v4l2_pix_format:
+        """Convenience view over the pix fields (offsets verified)."""
+        return _v4l2_pix_format.from_address(
+            ctypes.addressof(self) + 8
+        )
+
+    @pix.setter
+    def pix(self, value: _v4l2_pix_format) -> None:
+        ctypes.memmove(ctypes.addressof(self) + 8, ctypes.addressof(value), ctypes.sizeof(_v4l2_pix_format))
 
 
 class _v4l2_requestbuffers(ctypes.Structure):
@@ -169,8 +203,8 @@ _V4L2_BUF_FLAG_KEYFRAME = 0x0100
 _V4L2_PIX_FMT_NV12 = 0x3231564E  # 'NV12'
 _V4L2_PIX_FMT_H264 = 0x34363248  # 'H264'
 
-VIDIOC_S_FMT = _ioc(3, 5, 52)  # _IOWR
-VIDIOC_G_FMT = _ioc(3, 4, 52)
+VIDIOC_S_FMT = _ioc(3, 5, 208)  # _IOWR, sizeof(struct v4l2_format) == 208
+VIDIOC_G_FMT = _ioc(3, 4, 208)
 VIDIOC_REQBUFS = _ioc(3, 8, 20)
 VIDIOC_QUERYBUF = _ioc(3, 9, 88)
 VIDIOC_QBUF = _ioc(3, 15, 88)
