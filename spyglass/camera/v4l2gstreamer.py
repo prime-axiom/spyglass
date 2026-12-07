@@ -787,7 +787,7 @@ class V4L2(BaseCamera):
             data = self._buffer_to_bytes(buf)
             if data is None:
                 return
-            dts = buf.get_dts()
+            dts = buf.dts if hasattr(buf, "dts") else buf.get_dts()
             if dts is None or dts >= (1 << 63):
                 # Pipeline timebase is 1/10 ns; fall back to a 30 fps counter.
                 pts_us = self._nv12_counter * 1_000_000 // self.fps
