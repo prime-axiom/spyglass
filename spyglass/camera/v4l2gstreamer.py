@@ -481,6 +481,9 @@ class CedrusH264Encoder:
 
         self._running = True
         self.stats["started"] = time.monotonic()
+        # Counters are cumulative over encoder sessions (bench deltas rely on
+        # it); remember where this session started for the fps figure.
+        self.stats["session_start_frames"] = self.stats["frames"]
         self._thread = threading.Thread(target=self._worker, name="v4l2-enc", daemon=True)
         self._thread.start()
         logger.info("H.264 encoder streaming (%s)", self.device)
@@ -514,11 +517,12 @@ class CedrusH264Encoder:
             self._fd = None
         elapsed = time.monotonic() - self.stats["started"]
         s = self.stats
+        session_frames = s["frames"] - s.get("session_start_frames", 0)
         logger.info(
             "H.264 encoder stopped: %d frames in %.1f s (%.2f fps), %d keyframes, %d drops, %d kB",
-            s["frames"],
+            session_frames,
             elapsed,
-            s["frames"] / elapsed if elapsed > 0 else 0,
+            session_frames / elapsed if elapsed > 0 else 0,
             s["keyframes"],
             s["drops"],
             s["bytes"] // 1024,
@@ -1178,7 +1182,8 @@ class V4L2(BaseCamera):
     def debug_stats_json(self) -> str:
         enc = self.encoder.stats if self.encoder is not None else {}
         now = time.monotonic()
-        fps = enc.get("frames", 0) / (now - enc["started"]) if enc.get("started") else 0
+        session_frames = enc.get("frames", 0) - enc.get("session_start_frames", 0)
+        fps = session_frames / (now - enc["started"]) if enc.get("started") else 0
         qp = self.encoder._qp if self.encoder is not None else (0, 0)
         return (
             '{"encoder": %s, "fps": %.2f, "mjpeg_frames": %d, '

@@ -72,9 +72,24 @@ class BaseCamera(ABC):
 
             streaming_handler.exif_header = create_exif_header(config.orientation_exif)
         current_server = StreamingServer(address, streaming_handler)
-        async_loop = threading.Thread(target=StreamingHandler.loop.run_forever)
+        # The aiortc event loop thread must be a daemon thread and the
+        # listening socket must be closed explicitly: otherwise an exception
+        # in serve_forever() (e.g. KeyboardInterrupt from SIGINT) leaves the
+        # process alive in threading._shutdown(), waiting for run_forever(),
+        # while port 8080 stays in LISTEN state with nobody calling accept().
+        # Clients then connect but never get a response, and a restarted
+        # spyglass fails to bind with EADDRINUSE.
+        loop = StreamingHandler.loop
+        async_loop = threading.Thread(
+            target=loop.run_forever, name="aiortc-loop", daemon=True
+        )
         async_loop.start()
-        current_server.serve_forever()
+        try:
+            current_server.serve_forever()
+        finally:
+            current_server.server_close()
+            loop.call_soon_threadsafe(loop.stop)
+            async_loop.join(timeout=2)
 
     @abstractmethod
     def start_and_run_server(
